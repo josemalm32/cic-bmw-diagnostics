@@ -2,7 +2,7 @@
 
 ## Runtime
 
-BMW Diagnostics is a CFW `native` module (`bmw_diagnostics.so`, module ABI 1, framework ABI 4). It is
+BMW Diagnostics is a CFW `native` module (`bmw_diagnostics.so`, module ABI 1, framework ABI 6). It is
 loaded into the CFW runtime and needs no renderer or child process.
 
 | Part | Thread | Role |
@@ -11,8 +11,8 @@ loaded into the CFW runtime and needs no renderer or child process.
 | `src/app.c` | HMI + worker | Page model (rows and actions) and the diagnosis worker |
 | `src/proto.c` | worker | Identification and fault parsers, requests |
 | `src/catalog.c` | worker | Loads `catalog/ecus.tsv`, fault texts and extended-data layouts |
-| `src/transport_moip.c` | worker | Diagnosis transport over the CIC's MOIP service (automatic tester) |
-| `third_party/cfw-diag/` | | Verbatim copy of CFW `diag.h`, `module.h` and `moip.c` (see `SOURCE.txt`) |
+| `src/transport_shared.c` | worker | Client of CFW's shared diagnosis service (`cfwdiagd`) |
+| `third_party/cfw-diag/` | | Verbatim copy of the CFW client: `diag.h`, `diagc.h`, `module.h`, `client.c`, `moip.c`, `net.h`; `diagd.c` for the tests (see `SOURCE.txt`) |
 
 The HMI thread never waits for the car. `select` only changes the page model or
 queue a job (scan, read, clear, extended data); the worker runs it and asks CFW to refresh the list.

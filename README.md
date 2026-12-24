@@ -73,8 +73,9 @@ Clearing works per unit: KWP and UDS erase a whole fault memory, not a single co
 
 ## How it works
 
-The app talks to the control units through the CIC's own diagnosis service over the car's buses
-(the tester address that reaches the units is found automatically). Discovery reads the vehicle type from
+The app talks to the control units through CFW's shared diagnosis service, which uses the CIC's own diagnosis
+route over the car's buses and serves every app through one connection (the tester address that reaches the units
+is found automatically). Discovery reads the vehicle type from
 the CAS, sends a functional identification to the whole bus and identifies each candidate. A full
 address sweep runs automatically when the quick discovery finds too few units.
 

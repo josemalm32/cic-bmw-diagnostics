@@ -1,4 +1,6 @@
-CFW 093e7a79f77eb7acd9fe5608cb1ce1f7db95cd1d: include/cicfw/diag.h and src/diag/moip.c.
+CFW c0d956a1799e7e15b52c5ef723933769d2ab5d2f (0.11.0): include/cicfw/diag.h, include/cicfw/diagc.h,
+src/diag/client.c, src/diag/moip.c, src/diag/net.h and src/diag/diagd.c.
+diagd.c is the shared service itself: only the tests build it; in the car CFW installs it.
 include/cicfw/module.h matches the local CFW 0.8.11 SDK (Back policy since 0.8.10).
 Clear-DTC (14 FF 00 / FF FF / FF FF FF) is always allowed by the library; the
 confirmation gate lives in src/app.c. Update by copying again and rebuilding.

@@ -17,8 +17,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ['src/module.c', 'src/app.c', 'src/catalog.c', 'src/proto.c', 'src/transport_moip.c',
-           'third_party/cfw-diag/moip.c']
+SOURCES = ['src/module.c', 'src/app.c', 'src/catalog.c', 'src/proto.c', 'src/transport_shared.c',
+           'third_party/cfw-diag/client.c', 'third_party/cfw-diag/moip.c']
 FLAGS = ['-std=gnu99', '-Os', '-Wall', '-Wextra', '-fPIC', '-Isrc', '-Ithird_party/cfw-diag']
 
 

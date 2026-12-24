@@ -2,7 +2,7 @@
  * Rows/select run on the HMI thread; all diagnosis is on the app's worker. */
 #include "cicfw/module.h"
 #include "app.h"
-#include "transport_moip.h"
+#include "transport_shared.h"
 #include <stdio.h>
 #include <string.h>
 #include <stddef.h>
@@ -52,7 +52,7 @@ static int mod_init(const CicFwHostV1 *host, void **self)
     snprintf(g_dir, sizeof g_dir, "%s", host->dir ? host->dir : "");
     snprintf(g_data, sizeof g_data, "%s", host->struct_size >= offsetof(CicFwHostV1, data_dir) + sizeof host->data_dir &&
              host->data_dir ? host->data_dir : g_dir);
-    bd_moip_transport(&cfg.transport);
+    bd_shared_transport(&cfg.transport);
     cfg.log = on_log; cfg.refresh = on_refresh; cfg.sleep_ms = on_sleep; cfg.ctx = (void *)host;
     cfg.data_dir = g_data; cfg.catalog_dir = g_dir;
     g_app = bd_create(&cfg);

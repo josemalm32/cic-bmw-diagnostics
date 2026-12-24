@@ -8,7 +8,7 @@
 | Fault read | `18 02 FF FF` -> `58 NN {code16 status}*NN` | `19 02 0C` -> `59 02 mask {code24 status}*` |
 | Clear | `14 FF 00` -> `54 FF 00` | `14 FF FF FF` -> `54` |
 
-The tester address is found automatically: F7, FA, F4 and then the other `06/E0`..`06/FE` instances the CIC offers,
+The shared service of CFW finds the tester address: FA, F7, F4 and then the other `06/E0`..`06/FE` instances the CIC offers,
 taking the one that gets a reply from 12, 40 or 10. On the E90, F7 and FA reach PT-CAN and F4 only K-CAN. Chassis (`BAUREIHE`) in T_GRTB is not exclusive:
 E87 SGBDs such as JBBF87 serve E90 too, so the scan matches by identity and ignores the chassis.
 
@@ -24,7 +24,7 @@ E89X IDENT_FUNKTIONAL uses EF / 1A 80. For unknown series also try F01
 DF / 22 F1 50. The physical engine address 12 is probed directly even when absent from group replies (1500 ms). Other physical identification requests have a 500 ms timeout. Other physical addresses need a validated group reply for the fast scan. Below three candidates, missing known CAS or transport
 failure triggers the full scan. This cannot detect all partial replies.
 The minimum count is checked before individual identification. A lost connection
-is reopened and the read repeated once; after three failed reopenings in a row the scan stops waiting for the service.
+is opened again by the shared service and the read repeated once; after three requests in a row without a connection the scan stops waiting for the service.
 Requests that change the car are sent only once.
 Since 0.2.1 the complete scan is only a fallback. The chassis helps select the protocol,
 while identity matching keeps shared ECUs eligible. No VIN is persisted.

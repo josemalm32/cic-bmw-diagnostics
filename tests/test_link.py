@@ -1,16 +1,18 @@
 """Whole diagnosis against a simulated F10 (registry without F7, UDS units behind FA)
-with the faults a car produces. Needs port 10200 free."""
+with the faults a car produces, through the real shared diagnosis service (cfwdiagd)."""
 import os
 import shutil
 import socket
 import subprocess
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LISTED = (0x10, 0x36, 0x60, 0x63, 0xF0, 0xF2, 0xFA)
-SOURCES = ['tests/link_driver.c', 'src/app.c', 'src/catalog.c', 'src/proto.c', 'src/transport_moip.c',
-           'third_party/cfw-diag/moip.c']
+SOURCES = ['tests/link_driver.c', 'src/app.c', 'src/catalog.c', 'src/proto.c', 'src/transport_shared.c',
+           'third_party/cfw-diag/client.c', 'third_party/cfw-diag/moip.c']
 
 
 def units():
@@ -42,7 +44,8 @@ class Car:
     def __init__(self, fault):
         self.fault, self.requests, self.sessions, self.dropped, self.sent = fault, 0, 0, 0, []
         self.s = socket.socket()
-        self.s.bind(('127.0.0.1', 10200))
+        self.s.bind(('127.0.0.1', 0))
+        self.port = self.s.getsockname()[1]
         self.s.listen(8)
         threading.Thread(target=self.accept, daemon=True).start()
 
@@ -81,6 +84,9 @@ class Car:
 
     def client(self, c):
         try:
+            if self.fault == 'gone':
+                c.close()
+                return
             self.read(c); self.read(c)
             c.sendall(bytes([0, 8, 6, 0xDB, 0, 1, 0, 2, 0, 4, 3, 4]) +
                       registry(4, b''.join(bytes([0, 0, 6, i]) for i in LISTED)))
@@ -112,24 +118,52 @@ class Car:
         c.close()
 
 
+def free_port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+def diagnose(fault, driver, service, env):
+    car = Car(fault)
+    port = str(free_port())
+    broker = subprocess.Popen([str(service), '-p', str(car.port), '-l', port], env=env)
+    try:
+        time.sleep(0.5)
+        out = subprocess.run([str(driver)], cwd=ROOT, env=dict(env, BD_TEST_PORT=port), capture_output=True, text=True,
+                             encoding='utf-8', errors='replace', timeout=200).stdout
+    finally:
+        broker.kill()
+        broker.wait()
+        car.s.close()
+    return car, out
+
+
 def main():
     gcc = shutil.which('gcc')
     env = dict(os.environ, PATH=str(Path(gcc).parent) + os.pathsep + os.environ['PATH'])
-    exe = ROOT / 'out' / ('link_driver' + ('.exe' if os.name == 'nt' else ''))
-    subprocess.check_call(['gcc', '-Isrc', '-Ithird_party/cfw-diag', '-std=gnu99', '-Wall', '-Wextra', '-pthread', *SOURCES,
-                           *(['-lws2_32'] if os.name == 'nt' else []), '-o', str(exe)], cwd=ROOT)
+    ext = '.exe' if os.name == 'nt' else ''
+    exe, service = ROOT / 'out' / ('link_driver' + ext), ROOT / 'out' / ('cfwdiagd' + ext)
+    lib = ROOT / 'third_party/cfw-diag'
+    for sources, target, define in ((SOURCES, exe, ['-DBD_TEST_PORT']),
+                                    ([str(lib / 'diagd.c'), str(lib / 'moip.c')], service, [])):
+        subprocess.check_call(['gcc', '-Isrc', '-Ithird_party/cfw-diag', '-std=gnu99', '-Wall', '-Wextra', '-pthread', *define,
+                               *sources, *(['-lws2_32'] if os.name == 'nt' else []), '-o', str(target)], cwd=ROOT)
     failed = 0
-    for fault in ('none', 'withdraw', 'drop', 'most', 'long', 'registry', 'untested'):
-        car = Car(fault)
-        out = subprocess.run([str(exe)], cwd=ROOT, env=env, capture_output=True, text=True, encoding='utf-8',
-                             errors='replace', timeout=200).stdout
-        car.s.close()
+    faults = ('none', 'withdraw', 'drop', 'most', 'long', 'registry', 'untested', 'gone')
+    with ThreadPoolExecutor(len(faults)) as pool:
+        results = list(pool.map(lambda f: diagnose(f, exe, service, env), faults))
+    for fault, (car, out) in zip(faults, results):
         rows = [l[4:] for l in out.splitlines() if l.startswith('ROW (')]
         unread = [l for l in rows if l.startswith('(?)')]
-        ok = len(rows) == len(UNITS) and len(unread) == (1 if fault == 'most' else 0)
-        many = [l for l in rows if l.startswith('(127+)')]
-        ok = ok and len(many) == (len(UNITS) - 1 if fault == 'long' else 0)
-        ok = ok and (fault in ('most', 'long') or all(l.startswith('(1) ') for l in rows))
+        if fault == 'gone':                          # the CIC's service never answers: said, not waited for
+            ok = 'Diagnosis service unavailable (E1)' in out and not rows
+        else:
+            ok = len(rows) == len(UNITS) and len(unread) == (1 if fault == 'most' else 0)
+            many = [l for l in rows if l.startswith('(127+)')]
+            ok = ok and len(many) == (len(UNITS) - 1 if fault == 'long' else 0)
+            ok = ok and (fault in ('most', 'long') or all(l.startswith('(1) ') for l in rows))
+            ok = ok and (fault != 'most' or 'MOST error 20' in out) and (fault != 'drop' or car.dropped == 2)
         print('%-9s units=%d/%d unread=%d sessions=%d %s' % (fault, len(rows), len(UNITS), len(unread), car.sessions,
                                                            'OK' if ok else 'FAIL'))
         if not ok:

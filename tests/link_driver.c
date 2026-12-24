@@ -1,6 +1,6 @@
 /* Runs a whole diagnosis through the real MOIP transport. Driven by test_link.py. */
 #include "app.h"
-#include "transport_moip.h"
+#include "transport_shared.h"
 #include <stdio.h>
 #include <string.h>
 #ifdef _WIN32
@@ -19,7 +19,7 @@ int main(void)
     BdApp *a;
     int i, n, k;
     memset(&cfg, 0, sizeof cfg);
-    bd_moip_transport(&cfg.transport);
+    bd_shared_transport(&cfg.transport);
     cfg.log = on_log; cfg.sleep_ms = none; cfg.catalog_dir = ".";
     a = bd_create(&cfg);
     if (!a) return 2;

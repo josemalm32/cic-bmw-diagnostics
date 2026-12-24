@@ -65,6 +65,15 @@ int cicfw_diag_allowed(const unsigned char *r, unsigned n)
     case 0x2c:
         /* KWP DDE live values: 2C 10 <id16>... -> 6C 10 <data> (read only). */
         if (n >= 4 && r[1] == 0x10) return (n - 2u) % 2u == 0 && n <= 2u + 2u * 16u;
+        /* KWP block F0 in ECU RAM, read with 21 F0: 04 clears it, {02 position size id16 01}... defines it. */
+        if (n >= 3 && r[1] == 0xf0) {
+            unsigned i, at = 1;
+            if (n == 3) return r[2] == 0x04;
+            if ((n - 2u) % 6u) return 0;
+            for (i = 2; i < n; at += r[i + 2], i += 6)
+                if (r[i] != 2 || r[i + 1] != at || (r[i + 2] != 1 && r[i + 2] != 2 && r[i + 2] != 4) || r[i + 5] != 1) return 0;
+            return 1;
+        }
         /* UDS dynamic DID, ECU RAM only. */
         if (n < 4 || (r[2] != 0xf2 && r[2] != 0xf3)) return 0;
         if (r[1] == 0x03) return n == 4;      /* clear */
@@ -126,7 +135,7 @@ int cicfw_moip_parse(const unsigned char *b, unsigned len, unsigned tester, CicF
         int change = b[9] ? 4 : (len > 12u ? b[12] : -1);
         i = b[9] ? 12u : 13u;
         /* An unusual registry notice says nothing about our requests: skip it. */
-        if (change < 0 || (!b[9] && change > 3) || (len - i) % 4u) return 0;
+        if (change < 0 || change > 4 || (len - i) % 4u) return 0;
         if (change < 2 && i != len) return 0;
         ev->type = CICFW_MOIP_EV_REGISTRY; ev->a = change; ev->b = 0;
         for (; i < len; i += 4u)
@@ -392,10 +401,17 @@ static int probe_route(CicFwMoip *m)
 int cicfw_moip_open_auto(CicFwMoip *m, unsigned port, unsigned *route, unsigned each_ms,
                          char *note, unsigned note_size)
 {
+    return cicfw_moip_open_prefer(m, port, CICFW_DIAG_TESTER, route, each_ms, note, note_size);
+}
+
+int cicfw_moip_open_prefer(CicFwMoip *m, unsigned port, unsigned prefer, unsigned *route,
+                           unsigned each_ms, char *note, unsigned note_size)
+{
     Byte candidate[12] = {CICFW_DIAG_TESTER, 0xfa, 0xf4};
     unsigned n = 3, i, j, best = 0, usable = 0, listed = 0;
-    int first = 0;
+    int first = 0, swapped = 0;
     if (note && note_size) note[0] = 0;
+    if (prefer == 0xfau) { candidate[0] = 0xfa; candidate[1] = CICFW_DIAG_TESTER; }
     if (*route) {
         int rc = open_session(m, port, *route, 0, cicfw_clock_ms() + each_ms);
         if (rc) add_note(note, note_size, "tester %02X open=%d net=%d", *route, rc, m->network);
@@ -418,6 +434,15 @@ int cicfw_moip_open_auto(CicFwMoip *m, unsigned port, unsigned *route, unsigned 
             add_note(note, note_size, "; %02X open=%d net=%d", candidate[i], rc, m->network);
             if (!first) first = rc;
             if (!m->snapshot || m->network != 1) return first;  /* service problem, not a route one */
+            continue;
+        }
+        if (!i && !swapped && !m->listed && (m->models[candidate[1] >> 3] & (1u << (candidate[1] & 7u)))) {
+            Byte other = candidate[0];              /* only the other one is offered: start with it */
+            candidate[0] = candidate[1];
+            candidate[1] = other;
+            swapped = 1;
+            cicfw_moip_close(m);
+            i--;                                    /* wraps to 0 with the i++ of the loop */
             continue;
         }
         if (!usable) usable = candidate[i];

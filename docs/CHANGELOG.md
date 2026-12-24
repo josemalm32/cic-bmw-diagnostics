@@ -2,6 +2,14 @@
 
 Versions follow `version` in `packaging/plugin.ini`.
 
+## 0.4.0 - Shared diagnosis
+
+- The app reads the car through the shared diagnosis service of CFW instead of a connection of its own, so it no longer
+  collides with BMW Alerts or the Live Monitor. The app on the screen goes first.
+- The route to the units is found once and serves every app.
+- Clearing faults is still sent only once and never repeated by itself.
+- Needs CFW 0.11.0.
+
 ## 0.3.3 - Only real faults on F series
 
 - UDS units: only pending and confirmed faults are read and counted. The list used to include every code the unit
