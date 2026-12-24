@@ -46,10 +46,12 @@ Unit list                              Unit
 
 ## Installation
 
-1. Install CFW (framework ABI 4) on the CIC HIGH with `REMOTE_HMI` active.
-2. Extract the plugin ZIP to the root of the CFW USB stick, keeping the `plugins/bmw-diagnostics/` folder.
-3. Insert the stick with the CIC running and open **Settings > CFW > Install and manage apps**.
-   Install **BMW Diagnostics**.
+Needs [CFW](https://github.com/josemalm32/cic-plugin-framework) 0.11.0 or later and `REMOTE_HMI` active.
+
+1. Download the release ZIP that has CFW and BMW Diagnostics, and extract it to the root of a FAT32 USB stick.
+2. Insert the stick with the CIC running. It installs or updates both, and restarts the CIC if something changed.
+3. If CFW is already installed, the ZIP of the app alone is enough: extract it to the stick, open
+   **Settings > CFW > Install and manage apps** and install **BMW Diagnostics**.
 4. Open **Vehicle information > BMW Diagnostics**.
 
 ## Using it
@@ -79,7 +81,8 @@ is found automatically). Discovery reads the vehicle type from
 the CAS, sends a functional identification to the whole bus and identifies each candidate. A full
 address sweep runs automatically when the quick discovery finds too few units.
 
-Everything runs inside the CFW runtime: the menu on the HMI thread, the diagnosis on a worker thread.
+The menu runs on the HMI thread of the CIC and the diagnosis on a worker thread. [BMW Alerts](https://github.com/josemalm32/cic-bmw-alerts) and the
+[Live Monitor](https://github.com/josemalm32/cic-live-monitor) can be installed and running at the same time.
 
 - [Protocol and discovery](docs/protocol.md): requests, identification, extended data layout
 - [Architecture and catalog](docs/architecture.md): sources, catalog generation, build
