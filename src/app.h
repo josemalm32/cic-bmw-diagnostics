@@ -1,7 +1,7 @@
-/* BMW Diagnostics core: native-HMI page model + background worker.
- * No CFW or LVGL types here: module.c adapts it to the CFW module ABI and
- * tests drive it with a fake transport. HMI-thread entry points are
- * bd_rows / bd_select / bd_language; the worker never touches the HMI. */
+/* BMW Diagnostics core: page model of the BMW list + diagnosis job.
+ * main.c connects it to CFW and the tests drive it with a fake transport. The app
+ * thread calls bd_rows / bd_select / bd_language; the job never touches the HMI and
+ * shares the model under cfw_lock(). */
 #ifndef BD_APP_H
 #define BD_APP_H
 #include "catalog.h"
@@ -36,16 +36,10 @@ typedef struct {
 typedef struct BdApp BdApp;
 typedef struct {
     BdTransport transport;
-    void (*refresh)(void *ctx);   /* any thread; ctx below */
-    void (*sleep_ms)(unsigned ms);
-    void *ctx;
-    const char *data_dir;         /* reports; NULL = none */
-    const char *catalog_dir;      /* contains catalog/ */
-    void (*log)(void *ctx, const char *line);
+    void (*refresh)(void);        /* the rows changed; from the job */
 } BdConfig;
 
-BdApp *bd_create(const BdConfig *cfg);   /* starts the worker */
-void bd_destroy(BdApp *a);               /* joins the worker */
+BdApp *bd_create(const BdConfig *cfg);   /* reads the catalog; sends nothing to the car */
 void bd_language(BdApp *a, int spanish);
 int bd_rows(BdApp *a, char rows[][BD_ROW_MAX], int max);
 /* Returns 1 when the module should leave (never now: BACK handled by CFW). */

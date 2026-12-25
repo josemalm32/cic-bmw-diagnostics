@@ -1,4 +1,5 @@
 #include "catalog.h"
+#include <cicfw/app.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,22 +12,47 @@ static int field(char **p, char **out)
     return 0;
 }
 
-int bd_catalog_load(BdCatalog *c, const char *dir)
+int bd_open(BdFile *f, const char *name)
 {
-    char path[400], line[256];
-    FILE *f;
+    f->at = f->n = 0;
+    f->offset = 0;
+    if (strlen(name) >= sizeof f->name) return -1;
+    strcpy(f->name, name);
+    return cfw_file_size(CFW_ASSET, name) < 0 ? -1 : 0;
+}
+
+/* As fgets, without the line end. A line that does not fit comes in parts. */
+int bd_line(BdFile *f, char *out, unsigned cap)
+{
+    unsigned n = 0;
+    int some = 0;
+    while (n + 1u < cap) {
+        char c;
+        if (f->at == f->n) {
+            long got = cfw_file_read(CFW_ASSET, f->name, f->offset, f->buffer, sizeof f->buffer);
+            if (got <= 0) break;
+            f->n = (unsigned)got; f->at = 0; f->offset += (unsigned)got;
+        }
+        c = f->buffer[f->at++];
+        some = 1;
+        if (c == '\n') break;
+        out[n++] = c;
+    }
+    while (n && out[n - 1] == '\r') n--;
+    out[n] = 0;
+    return some;
+}
+
+int bd_catalog_load(BdCatalog *c)
+{
+    char line[256];
+    BdFile f;
     unsigned cap = 0;
     memset(c, 0, sizeof *c);
-    if (strlen(dir) + 24u >= sizeof path || strlen(dir) >= sizeof c->dir) return -1;
-    strcpy(c->dir, dir);
-    sprintf(path, "%s/catalog/ecus.tsv", dir);
-    f = fopen(path, "r");
-    if (!f) return -1;
-    while (fgets(line, sizeof line, f)) {
+    if (bd_open(&f, "ecus.tsv")) return -1;
+    while (bd_line(&f, line, sizeof line)) {
         char *p = line, *series, *proto, *addr, *var, *diag, *sgbd, *group, *name;
         BdEcuDef *d;
-        size_t n = strlen(line);
-        while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
         if (field(&p, &series) || field(&p, &proto) || field(&p, &addr) || field(&p, &var) ||
             field(&p, &diag) || field(&p, &sgbd) || field(&p, &group)) continue;
         name = p;
@@ -34,7 +60,7 @@ int bd_catalog_load(BdCatalog *c, const char *dir)
             strlen(sgbd) >= sizeof d->sgbd || strlen(group) >= sizeof d->group) continue;
         if (c->count == cap) {
             BdEcuDef *grown = (BdEcuDef *)realloc(c->row, (cap = cap ? cap * 2u : 256u) * sizeof *c->row);
-            if (!grown) { bd_catalog_free(c); fclose(f); return -1; }
+            if (!grown) { bd_catalog_free(c); return -1; }
             c->row = grown;
         }
         d = &c->row[c->count++];
@@ -45,7 +71,6 @@ int bd_catalog_load(BdCatalog *c, const char *dir)
         d->addr = (unsigned)strtoul(addr, NULL, 16);
         d->diag = (unsigned)strtoul(diag, NULL, 16);
     }
-    fclose(f);
     if (!c->count) { bd_catalog_free(c); return -1; }
     return 0;
 }
@@ -96,27 +121,20 @@ unsigned bd_catalog_addresses(const BdCatalog *c, char proto, const char *allowe
     return n;
 }
 
-int bd_catalog_text(const BdCatalog *c, const char *sgbd, unsigned long code, char *out, unsigned cap)
+int bd_catalog_text(const char *sgbd, unsigned long code, char *out, unsigned cap)
 {
-    char path[420], line[200], key[8];
-    FILE *f;
-    int rc = -1;
-    if (!sgbd || !*sgbd || !cap || strlen(c->dir) + strlen(sgbd) + 24u >= sizeof path) return -1;
-    sprintf(path, "%s/catalog/dtc/%s.txt", c->dir, sgbd);
-    f = fopen(path, "r");
-    if (!f) return -1;
+    char name[32], line[200], key[8];
+    BdFile f;
+    if (!sgbd || !*sgbd || !cap || strlen(sgbd) > 16u) return -1;
+    sprintf(name, "dtc-%s.txt", sgbd);
+    if (bd_open(&f, name)) return -1;
     sprintf(key, "%06lX", code & 0xffffffUL);
-    while (fgets(line, sizeof line, f)) {
-        if (!strncmp(line, key, 6) && line[6] == '\t') {
-            size_t n = strlen(line + 7);
-            while (n && (line[6 + n] == '\n' || line[6 + n] == '\r')) line[6 + n--] = 0;
-            strncpy(out, line + 7, cap - 1u); out[cap - 1u] = 0;
-            rc = 0;
-            break;
-        }
+    while (bd_line(&f, line, sizeof line)) {
+        if (strncmp(line, key, 6) || line[6] != '\t') continue;
+        strncpy(out, line + 7, cap - 1u); out[cap - 1u] = 0;
+        return 0;
     }
-    fclose(f);
-    return rc;
+    return -1;
 }
 
 static unsigned split(char *line, char **f, unsigned max)
@@ -132,25 +150,21 @@ static unsigned split(char *line, char **f, unsigned max)
     return n;
 }
 
-int bd_catalog_detail(const BdCatalog *c, const char *sgbd, unsigned long code, BdDetail *d)
+int bd_catalog_detail(const char *sgbd, unsigned long code, BdDetail *d)
 {
-    char path[420], line[300], key[8], *f[10];
+    char name[32], line[300], key[8], *f[10];
     unsigned long ids[BD_DETAIL_UW];
     unsigned nids = 0, i, got = 0;
     int have_p = 0, have_m = 0, pass;
-    FILE *fp;
+    BdFile fp;
     memset(d, 0, sizeof *d);
-    if (!sgbd || !*sgbd || strlen(c->dir) + strlen(sgbd) + 26u >= sizeof path) return -1;
-    sprintf(path, "%s/catalog/detail/%s.txt", c->dir, sgbd);
+    if (!sgbd || !*sgbd || strlen(sgbd) > 16u) return -1;
+    sprintf(name, "detail-%s.txt", sgbd);
     sprintf(key, "%06lX", code & 0xffffffUL);
     for (pass = 0; pass < 2; pass++) {
-        fp = fopen(path, "r");
-        if (!fp) return -1;
-        while (fgets(line, sizeof line, fp)) {
-            unsigned nf;
-            size_t n = strlen(line);
-            while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
-            nf = split(line, f, 10);
+        if (bd_open(&fp, name)) return -1;
+        while (bd_line(&fp, line, sizeof line)) {
+            unsigned nf = split(line, f, 10);
             if (pass == 0 && f[0][0] == 'P' && nf >= 5) {
                 d->hfk = atoi(f[1]); d->lz = atoi(f[2]); d->km = atoi(f[3]); d->uw = atoi(f[4]);
                 have_p = 1;
@@ -169,14 +183,13 @@ int bd_catalog_detail(const BdCatalog *c, const char *sgbd, unsigned long code, 
                     if (ids[i] != id) continue;
                     u = &d->u[i];
                     u->width = (unsigned)atoi(f[2]); u->kind = atoi(f[3]);
-                    u->mul = atof(f[4]); u->div = atof(f[5]); u->add = atof(f[6]);
+                    u->mul = strtod(f[4], 0); u->div = strtod(f[5], 0); u->add = strtod(f[6], 0);
                     strncpy(u->unit, f[7], sizeof u->unit - 1u);
                     strncpy(u->name, f[8], sizeof u->name - 1u);
                     got++;
                 }
             }
         }
-        fclose(fp);
         if (pass == 0 && (!have_p || !have_m)) {          /* no list for this fault: header only */
             if (!have_p) return -1;
             d->n = 0;

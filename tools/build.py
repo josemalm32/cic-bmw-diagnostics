@@ -1,91 +1,62 @@
-"""Build bmw_diagnostics.so (SH4) or run host builds, then package.
+"""Build app.so with a free SH4 GCC and package it in out/ (never deploys).
 
-  python tools/build.py --sh4       cross build + ZIP in out/ (never deploys)
-  python tools/build.py --host      host build of the module objects (syntax/ABI check)
-Needs the QNX 6.3 toolchain (QNX_HOST/QNX_TARGET, default C:/QNX630) for --sh4.
-The catalog (catalog/) is shipped inside the plugin directory.
+  python tools/build.py
+
+CFW SDK 0.12.0 or later: CFW_SDK, default ../cic-plugin-framework/out/sdk. Its docs/apps.md tells how to
+get the compiler. The files of catalog/ are installed next to app.so, with the folder in the name.
 """
-import argparse
 import hashlib
+import importlib.util
 import json
 import os
-import shutil
-import struct
-import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ['src/module.c', 'src/app.c', 'src/catalog.c', 'src/proto.c', 'src/transport_shared.c',
-           'third_party/cfw-diag/client.c', 'third_party/cfw-diag/moip.c']
-FLAGS = ['-std=gnu99', '-Os', '-Wall', '-Wextra', '-fPIC', '-Isrc', '-Ithird_party/cfw-diag']
+OUT = ROOT / 'out'
+SDK = Path(os.environ.get('CFW_SDK', ROOT.parent / 'cic-plugin-framework/out/sdk')).resolve()
+SOURCES = ['src/main.c', 'src/app.c', 'src/catalog.c', 'src/proto.c', 'src/transport.c']
 
 
-def sha(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def toolchain(sh4):
-    env = os.environ.copy()
-    if not sh4:
-        return env, ['gcc'], None
-    host = Path(env.get('QNX_HOST', 'C:/QNX630/host/win32/x86'))
-    env.update(QNX_HOST=str(host), QNX_TARGET=env.get('QNX_TARGET', 'C:/QNX630/target/qnx6'))
-    env['PATH'] = str(host / 'usr/bin') + os.pathsep + env['PATH']
-    exe = '.exe' if os.name == 'nt' else ''
-    return env, [str(host / 'usr/bin' / ('ntosh-gcc-3.3.5' + exe)), '-m4', '-ml', '-D_QNX_SOURCE'], \
-        str(host / 'usr/bin' / ('ntosh-strip' + exe))
-
-
-def check_elf(path):
-    d = Path(path).read_bytes()
-    if d[:6] != b'\x7fELF\x01\x01' or struct.unpack_from('<H', d, 18)[0] != 42 or struct.unpack_from('<H', d, 16)[0] != 3:
-        raise ValueError('Expected SH4 ELF32 little-endian shared object')
+def compile_app():
+    spec = importlib.util.spec_from_file_location('cfw', SDK / 'cfw.py')
+    cfw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cfw)
+    cc = cfw.FreeCompiler([ROOT, SDK])
+    OUT.mkdir(exist_ok=True)
+    so, script = OUT / 'app.so', OUT / 'app.map'
+    script.write_text('{ global: cfw_app_query; local: *; };\n', encoding='ascii', newline='\n')
+    cc.run([*cfw.APP_CFLAGS, '-I' + cc.path(ROOT / 'src'),
+            '-isystem', cc.path(SDK / 'include-app/libc'), '-isystem', cc.run(['-print-file-name=include']).strip(),
+            '-isystem', cc.path(SDK / 'include'), *cfw.APP_LDFLAGS, '-Wl,--version-script,' + cc.path(script),
+            *[cc.path(ROOT / s) for s in SOURCES], '-lgcc', '-o', cc.path(so)])
+    cfw.check_app(SDK, so)
+    return so
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument('--sh4', action='store_true')
-    g.add_argument('--host', action='store_true')
-    args = p.parse_args()
-    env, cc, strip = toolchain(args.sh4)
-    flags = ['-W' if f == '-Wextra' and args.sh4 else f for f in FLAGS]   # gcc 3.3.5
-    out = ROOT / 'out' / ('sh4' if args.sh4 else 'host')
-    out.mkdir(parents=True, exist_ok=True)
-    objs = []
-    for src in SOURCES:
-        obj = out / (Path(src).stem + '.o')
-        subprocess.run([*cc, *flags, '-c', src, '-o', str(obj)], cwd=ROOT, env=env, check=True)
-        objs.append(str(obj))
-    if args.host:
-        print('host objects OK')
-        return
-    so = out / 'bmw_diagnostics.so'
-    link = [*cc, *objs, '-shared', '-Wl,-z,defs', '-lsocket', '-o', str(so)]
-    subprocess.run(link, cwd=ROOT, env=env, check=True)
-    subprocess.run([strip, str(so)], cwd=ROOT, env=env, check=True)
-    check_elf(so)
-    fields = dict(l.split('=', 1) for l in (ROOT / 'packaging/plugin.ini').read_text().splitlines() if '=' in l)
-    version = fields['version']
-    zip_path = ROOT / 'out' / f'bmw-diagnostics-{version}.zip'
-    prefix = 'plugins/bmw-diagnostics/'
-    files = {'plugin.ini': ROOT / 'packaging/plugin.ini', 'bmw_diagnostics.so': so}
+    so = compile_app()
+    ini = ROOT / 'packaging/plugin.ini'
+    version = dict(l.split('=', 1) for l in ini.read_text().splitlines() if '=' in l)['version']
+    files = {'plugin.ini': ini, 'app.so': so, 'LICENSE.md': ROOT / 'LICENSE.md', 'NOTICE.md': ROOT / 'NOTICE.md'}
     for f in sorted((ROOT / 'catalog').rglob('*')):
         if f.is_file():
-            files['catalog/' + f.relative_to(ROOT / 'catalog').as_posix()] = f
-    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as z:
+            files[f.relative_to(ROOT / 'catalog').as_posix().replace('/', '-')] = f
+    path = OUT / f'bmw-diagnostics-{version}.zip'
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
         for name, f in files.items():
-            info = zipfile.ZipInfo(prefix + name, (1980, 1, 1, 0, 0, 0))
+            info = zipfile.ZipInfo('plugins/bmw-diagnostics/' + name, (1980, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = (0o100755 if name.endswith('.so') else 0o100644) << 16
             z.writestr(info, f.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     receipt = {'app': 'BMW Diagnostics', 'version': version, 'state': 'BUILD_ONLY_NOT_VEHICLE_VALIDATED',
-               'so_sha256': sha(so), 'files': len(files)}
-    (ROOT / 'out/receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
-    print('Package:', zip_path, receipt)
+               'so_sha256': hashlib.sha256(so.read_bytes()).hexdigest(), 'so_bytes': so.stat().st_size, 'files': len(files)}
+    (OUT / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    print('Package:', path, receipt)
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    if len(sys.argv) > 1:
+        sys.exit(__doc__)
+    main()

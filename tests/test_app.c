@@ -1,5 +1,6 @@
 /* Host test: app model + worker against a fake car. Run from the repo root. */
 #include "app.h"
+#include "fake_cfw.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,6 +76,7 @@ static int t_query(void *c, unsigned t, const unsigned char *req, unsigned n,
     }
     if (req[0] == 0x14) {
         if (!allow) return -1;
+        CHECK(!strcmp(fake_file, "before-clear.txt") && strstr(fake_text, "\nDTC\t004A5E\t21\n"));
         clears++;
         if (t == 0x12) dde_faults = 0;
         *rn = (unsigned)hex("54ff00", resp);
@@ -82,7 +84,7 @@ static int t_query(void *c, unsigned t, const unsigned char *req, unsigned n,
     }
     return 2;
 }
-static void on_refresh(void *c) { (void)c; }
+static void on_refresh(void) {}
 
 static void wait_idle(BdApp *a)
 {
@@ -107,7 +109,7 @@ int main(void)
     memset(&cfg, 0, sizeof cfg);
     cfg.transport.discover = t_discover;
     cfg.transport.open = t_open; cfg.transport.query = t_query; cfg.transport.close = t_close;
-    cfg.refresh = on_refresh; cfg.catalog_dir = "."; cfg.data_dir = NULL;
+    cfg.refresh = on_refresh; fake_quiet = 1;
     a = bd_create(&cfg);
     CHECK(a);
     bd_language(a, 1);
@@ -131,6 +133,7 @@ int main(void)
     CHECK(bd_ecu_count(a) == 3 && discoveries == 3 && queries == 8);
     sparse = 0;
     CHECK(clears == 0);                               /* a scan never clears */
+    CHECK(!strcmp(fake_file, "last.txt") && strstr(fake_text, "\nDTC\t004A5E\t21\n"));
     n = bd_rows(a, rows, 32);
     r = find(rows, n, "D73N57B0");
     CHECK(r >= 0 && strstr(rows[r], "(3)"));
@@ -200,7 +203,6 @@ int main(void)
     wait_idle(a);
     n = bd_rows(a, rows, 32);
     CHECK(find(rows, n, "Diagnosis service unavailable (E3)") >= 0);
-    bd_destroy(a);
     printf(fails ? "test_app FAILED\n" : "test_app OK\n");
     return fails ? 1 : 0;
 }

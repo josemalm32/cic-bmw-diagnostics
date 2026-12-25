@@ -4,7 +4,7 @@
 memory with plain descriptions and the stored freeze-frame data, and clear faults per unit or all at
 once. Right on the original screen, with the iDrive controller. No cable, no laptop, no adapter.
 
-Runs as a native [CFW](https://github.com/josemalm32/cic-plugin-framework) app on BMW E and F series cars with CIC HIGH.
+Runs as an isolated [CFW](https://github.com/josemalm32/cic-plugin-framework) app on BMW E and F series cars with CIC HIGH.
 
 ![BMW Diagnostics on a CIC display: last diagnosis with 17 units and their fault counts](docs/images/cic-diagnosis.jpg)
 
@@ -17,7 +17,7 @@ Runs as a native [CFW](https://github.com/josemalm32/cic-plugin-framework) app o
   values recorded with the fault (engine speed, pressures, temperatures...).
 - **Safe clearing**: a confirmation page that starts on *Cancel*, a report saved before every clear, and
   a re-read afterwards to show what is left.
-- **Native BMW list**: the CIC's own menu, driven like any other BMW screen. No overlay, no extra process.
+- **Native BMW list**: the CIC's own menu, driven like any other BMW screen. No overlay.
 - KWP2000 (E series) and UDS (F series), English and Spanish following the CIC language.
 
 ## Screens
@@ -46,7 +46,7 @@ Unit list                              Unit
 
 ## Installation
 
-Needs [CFW](https://github.com/josemalm32/cic-plugin-framework) 0.11.0 or later and `REMOTE_HMI` active.
+Needs [CFW](https://github.com/josemalm32/cic-plugin-framework) 0.12.0 or later and `REMOTE_HMI` active.
 
 1. Download the release ZIP that has CFW and BMW Diagnostics, and extract it to the root of a FAT32 USB stick.
 2. Insert the stick with the CIC running. It installs or updates both, and restarts the CIC if something changed.
@@ -81,7 +81,7 @@ is found automatically). Discovery reads the vehicle type from
 the CAS, sends a functional identification to the whole bus and identifies each candidate. A full
 address sweep runs automatically when the quick discovery finds too few units.
 
-The menu runs on the HMI thread of the CIC and the diagnosis on a worker thread. [BMW Alerts](https://github.com/josemalm32/cic-bmw-alerts) and the
+The app runs in a process of its own, apart from the BMW interface: if it fails, CFW ends it and the CIC goes on. [BMW Alerts](https://github.com/josemalm32/cic-bmw-alerts) and the
 [Live Monitor](https://github.com/josemalm32/cic-live-monitor) can be installed and running at the same time.
 
 - [Protocol and discovery](docs/protocol.md): requests, identification, extended data layout

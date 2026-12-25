@@ -2,6 +2,13 @@
 
 Versions follow `version` in `packaging/plugin.ini`.
 
+## 0.5.0 - Isolated app
+
+- The app runs in a process of its own instead of inside the BMW interface. A failure of the app no longer restarts the CIC.
+- It is built with a free SH4 GCC and the CFW SDK, without the QNX SDK.
+- The pages, the catalog and the way of reading and clearing faults are the same.
+- Needs CFW 0.12.0.
+
 ## 0.4.0 - Shared diagnosis
 
 - The app reads the car through the shared diagnosis service of CFW instead of a connection of its own, so it no longer

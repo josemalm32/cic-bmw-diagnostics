@@ -1,5 +1,5 @@
 #include "app.h"
-#include <pthread.h>
+#include <cicfw/app.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,10 +13,7 @@ enum { D_NONE, D_LOADING, D_OK, D_NA, D_ERR };
 struct BdApp {
     BdConfig cfg;
     BdCatalog cat;
-    int cat_ok, quit, started, spanish;
-    pthread_mutex_t mu;
-    pthread_cond_t cv;
-    pthread_t th;
+    int cat_ok, spanish;
     int page, ecu_sel, fault_sel, offset, confirm_ecu; /* confirm_ecu -1 = all */
     int only_faults;                /* unit list shows only units with faults */
     int job, job_arg, busy;
@@ -28,6 +25,9 @@ struct BdApp {
     int dstate;                     /* extended data of the open fault */
     unsigned dn;
     char dl[BD_DETAIL_UW + 4][BD_ROW_MAX];
+    const BdEcuDef *text_def;       /* text is the description of text_code in this unit */
+    unsigned long text_code;
+    char text[200];
 };
 
 #define T(a, es, en) ((a)->spanish ? (es) : (en))
@@ -196,15 +196,19 @@ static void rows_fault(BdApp *a, Out *o)
 {
     const BdEcu *e = &a->ecu[a->ecu_sel];
     const BdDtc *d = &e->dtc[a->fault_sel];
-    char text[200] = "", b[120];
+    const char *text = a->text;
+    char b[120];
     unsigned len, cut, i;
     int first, last;
     put(o, A_BACK, 0, T(a, "\xe2\x80\xb9 Atr\xc3\xa1s", "\xe2\x80\xb9 Back"));
     snprintf(b, sizeof b, e->proto == 'U' ? "%06lX  %s%s" : "%04lX  %s%s", d->code,
              state_word(a, e->proto, d->status), dtc_lamp(e->proto, d->status) ? "  MIL" : "");
     put(o, A_NONE, 0, b);
-    if (!e->def || bd_catalog_text(&a->cat, e->def->sgbd, d->code, text, sizeof text))
-        cpy(text, sizeof text, T(a, "(sin descripci\xc3\xb3n)", "(no description)"));
+    if (!e->def || a->text_def != e->def || a->text_code != d->code) {
+        a->text_def = e->def; a->text_code = d->code;
+        if (!e->def || bd_catalog_text(e->def->sgbd, d->code, a->text, sizeof a->text)) a->text[0] = 0;
+    }
+    if (!text[0]) text = T(a, "(sin descripci\xc3\xb3n)", "(no description)");
     len = (unsigned)strlen(text);
     for (cut = 0; cut < len && o->n < 5; ) {
         unsigned take = len - cut > 58u ? 58u : len - cut;
@@ -256,7 +260,7 @@ int bd_rows(BdApp *a, char rows[][BD_ROW_MAX], int max)
     if (!a || max < 8) return 0;
     if (max > (int)BD_ROWS_MAX) max = (int)BD_ROWS_MAX;
     o.rows = rows; o.n = 0; o.max = max; o.a = a;
-    pthread_mutex_lock(&a->mu);
+    cfw_lock();
     memset(a->act, 0, sizeof a->act);
     if (!a->cat_ok) put(&o, A_NONE, 0, T(a, "Cat\xc3\xa1logo no encontrado", "Catalog not found"));
     else if (a->page == P_ECU && (unsigned)a->ecu_sel < a->n) rows_ecu(a, &o);
@@ -264,7 +268,7 @@ int bd_rows(BdApp *a, char rows[][BD_ROW_MAX], int max)
              (unsigned)a->fault_sel < a->ecu[a->ecu_sel].count) rows_fault(a, &o);
     else if (a->page == P_CONFIRM && (a->confirm_ecu < 0 ? a->n : (unsigned)a->confirm_ecu < a->n)) rows_confirm(a, &o);
     else { a->page = P_MAIN; rows_main(a, &o); }
-    pthread_mutex_unlock(&a->mu);
+    cfw_unlock();
     return o.n;
 }
 
@@ -272,25 +276,27 @@ int bd_rows(BdApp *a, char rows[][BD_ROW_MAX], int max)
 int bd_has_back(BdApp *a)
 {
     int present;
-    pthread_mutex_lock(&a->mu);
+    cfw_lock();
     present = a->act[0] == A_BACK || a->act[0] == A_CANCEL;
-    pthread_mutex_unlock(&a->mu);
+    cfw_unlock();
     return present;
 }
 
 /* ---- select -------------------------------------------------------------- */
 
+static void work(void *arg);
+
 static void start_job(BdApp *a, int job, int arg)
 {
+    if (cfw_job(work, 0, a)) return;
     a->job = job; a->job_arg = arg; a->busy = 1; a->msg[0] = 0;
-    pthread_cond_signal(&a->cv);
 }
 
 int bd_select(BdApp *a, int row)
 {
     int act, arg;
     if (!a || row < 0 || row >= (int)BD_ROWS_MAX) return 0;
-    pthread_mutex_lock(&a->mu);
+    cfw_lock();
     act = a->act[row]; arg = a->arg[row];
     switch (act) {
     case A_BACK:
@@ -326,7 +332,7 @@ int bd_select(BdApp *a, int row)
         break;
     default: break;
     }
-    pthread_mutex_unlock(&a->mu);
+    cfw_unlock();
     return 0;
 }
 
@@ -338,16 +344,16 @@ static int bd_query(BdApp *a, unsigned addr, const unsigned char *req, unsigned 
     BdTransport *t = &a->cfg.transport;
     int rc = t->query(t->ctx, addr, req, n, resp, rn, nrc, ms);
     const char *s = t->status ? t->status(t->ctx) : "";
-    if (a->cfg.log && s[0]) a->cfg.log(a->cfg.ctx, s);      /* why a request or the session failed */
+    if (s[0]) cfw_log("%s", s);                  /* why a request or the session failed */
     return rc;
 }
 
 static void set_progress(BdApp *a, const char *text)
 {
-    pthread_mutex_lock(&a->mu);
+    cfw_lock();
     cpy(a->progress, sizeof a->progress, text);
-    pthread_mutex_unlock(&a->mu);
-    if (a->cfg.refresh) a->cfg.refresh(a->cfg.ctx);
+    cfw_unlock();
+    a->cfg.refresh();
 }
 
 static void read_dtc(BdApp *a, unsigned idx)
@@ -358,40 +364,40 @@ static void read_dtc(BdApp *a, unsigned idx)
     char proto;
     unsigned addr;
     int r, n = -1;
-    pthread_mutex_lock(&a->mu);
+    cfw_lock();
     proto = a->ecu[idx].proto; addr = a->ecu[idx].addr;
-    pthread_mutex_unlock(&a->mu);
+    cfw_unlock();
     r = proto == 'U' ? bd_query(a, addr, BD_REQ_UDS_DTC, 3, resp, &rn, &nrc, 3000u)
                      : bd_query(a, addr, BD_REQ_KWP_DTC, 4, resp, &rn, &nrc, 3000u);
     if (r == 0) n = proto == 'U' ? bd_dtc_uds(resp, rn, tmp, BD_MAX_DTC, &total)
                                  : bd_dtc_kwp(resp, rn, tmp, BD_MAX_DTC, &total);
-    pthread_mutex_lock(&a->mu);
+    cfw_lock();
     if (n < 0) { a->ecu[idx].state = 2; a->ecu[idx].count = a->ecu[idx].total = 0; a->ecu[idx].cut = 0; }
     else {
         a->ecu[idx].state = 1; a->ecu[idx].count = (unsigned)n; a->ecu[idx].total = total;
         a->ecu[idx].cut = proto == 'U' && rn == BD_CUT;   /* KWP states its count */
         memcpy(a->ecu[idx].dtc, tmp, (unsigned)n * sizeof tmp[0]);
     }
-    pthread_mutex_unlock(&a->mu);
+    cfw_unlock();
 }
 
 static void save_report(BdApp *a, const char *name)
 {
-    char path[400];
-    FILE *f;
-    unsigned i, k;
-    if (!a->cfg.data_dir || strlen(a->cfg.data_dir) + strlen(name) + 2u >= sizeof path) return;
-    sprintf(path, "%s/%s", a->cfg.data_dir, name);
-    f = fopen(path, "w");
-    if (!f) return;
-    pthread_mutex_lock(&a->mu);
-    for (i = 0; i < a->n; i++) {
+    char *text;
+    unsigned i, k, at = 0, cap;
+    cfw_lock();
+    for (cap = i = 0; i < a->n; i++) cap += 48u + a->ecu[i].count * 16u;
+    text = (char *)malloc(cap + 1u);
+    for (i = 0; text && i < a->n; i++) {
         const BdEcu *e = &a->ecu[i];
-        fprintf(f, "ECU\t%02X\t%c\t%s\t%u\n", e->addr, e->proto, e->def ? e->def->sgbd : "-", e->total);
-        for (k = 0; k < e->count; k++) fprintf(f, "DTC\t%06lX\t%02X\n", e->dtc[k].code, e->dtc[k].status);
+        at += (unsigned)snprintf(text + at, cap + 1u - at, "ECU\t%02X\t%c\t%s\t%u\n", e->addr, e->proto,
+                                 e->def ? e->def->sgbd : "-", e->total);
+        for (k = 0; k < e->count; k++)
+            at += (unsigned)snprintf(text + at, cap + 1u - at, "DTC\t%06lX\t%02X\n", e->dtc[k].code, e->dtc[k].status & 0xffu);
     }
-    pthread_mutex_unlock(&a->mu);
-    fclose(f);
+    cfw_unlock();
+    if (!text || cfw_file_write(CFW_DATA, name, text, at)) cfw_log("%s not written", name);
+    free(text);
 }
 
 /* CAS.PRG STATUS_FAHRGESTELLNUMMER. Keep the VIN local to this call. */
@@ -400,23 +406,20 @@ static int vehicle_series(BdApp *a, char series[4])
     static const unsigned char req[] = {0x22, 0x10, 0x10};
     unsigned char r[512];
     unsigned n = 0, nrc, i;
-    char path[360], line[32];
-    FILE *fp;
+    char line[32];
+    BdFile fp;
     int rc = bd_query(a, 0x40, req, 3, r, &n, &nrc, 500);
     if (rc < 0) return -1;
     if (rc || n != 20 || memcmp(r, "\x62\x10\x10", 3)) return 0;
     for (i = 3; i < n; ++i)
         if (!r[i] || !strchr("0123456789ABCDEFGHJKLMNPRSTUVWXYZ", r[i])) return 0;
-    snprintf(path, sizeof path, "%s/catalog/types.txt", a->cat.dir);
-    fp = fopen(path, "r");
-    if (!fp) return 0;
-    while (fgets(line, sizeof line, fp)) {
+    if (bd_open(&fp, "types.txt")) return 0;
+    while (bd_line(&fp, line, sizeof line)) {
         if (strlen(line) >= 8 && !memcmp(line, r + 6, 4) && line[4] == ' ' && line[5] == 'E') {
             memcpy(series, line + 5, 3);
             break;
         }
     }
-    fclose(fp);
     return 0;
 }
 
@@ -426,11 +429,7 @@ static int open_transport(BdApp *a, int allow_clear)
     BdTransport *t = &a->cfg.transport;
     int rc = t->open(t->ctx, allow_clear);
     const char *s = t->status ? t->status(t->ctx) : "";
-    if (a->cfg.log && (rc || s[0])) {
-        char line[440];
-        snprintf(line, sizeof line, "transport open rc=%d %s", rc, s);
-        a->cfg.log(a->cfg.ctx, line);
-    }
+    if (rc || s[0]) cfw_log("transport open rc=%d %s", rc, s);
     return rc;
 }
 
@@ -454,12 +453,8 @@ static int discover_vehicle(BdApp *a, unsigned addr[2][160], unsigned na[2], cha
                 addr[p][count[p]++] = id;
         }
     /* Reject sparse replies and a missing CAS after a successful CAS read. */
-    if (a->cfg.log) {
-        char line[96];
-        snprintf(line, sizeof line, "discovery responders=%u engine12 KWP=%u UDS=%u",
-                 responders, (unsigned)seen[0][0x12], (unsigned)seen[1][0x12]);
-        a->cfg.log(a->cfg.ctx, line);
-    }
+    cfw_log("discovery responders=%u engine12 KWP=%u UDS=%u",
+            responders, (unsigned)seen[0][0x12], (unsigned)seen[1][0x12]);
     if (responders < 3 || (series[0] && !seen[0][0x40])) return 0;
     na[0] = count[0]; na[1] = count[1];
     return 1;
@@ -471,12 +466,12 @@ static void do_scan(BdApp *a)
     char pb[64];
     int quit = 0, rc;
     static const char kinds[2] = {'K', 'U'};
-    pthread_mutex_lock(&a->mu); a->n = 0; a->offset = 0; pthread_mutex_unlock(&a->mu);
+    cfw_lock(); a->n = 0; a->offset = 0; cfw_unlock();
     if ((rc = open_transport(a, 0)) != 0) {
-        pthread_mutex_lock(&a->mu);
+        cfw_lock();
         snprintf(a->msg, sizeof a->msg, T(a, "Sin acceso al servicio de diagn\xc3\xb3stico (E%d)",
                                              "Diagnosis service unavailable (E%d)"), -rc);
-        pthread_mutex_unlock(&a->mu);
+        cfw_unlock();
         return;
     }
     for (p = 0; p < 2; p++) na[p] = bd_catalog_addresses(&a->cat, kinds[p], NULL, addrs[p], 160u);
@@ -489,19 +484,19 @@ static void do_scan(BdApp *a)
             BdTransport *t = &a->cfg.transport;
             t->close(t->ctx);
             if (open_transport(a, 0)) {
-                pthread_mutex_lock(&a->mu);
+                cfw_lock();
                 cpy(a->msg, sizeof a->msg, T(a, "Error de transporte", "Transport error"));
-                pthread_mutex_unlock(&a->mu);
+                cfw_unlock();
                 return;
             }
         }
         if (fast <= 0)
             for (p = 0; p < 2; p++) na[p] = bd_catalog_addresses(&a->cat, kinds[p], NULL, addrs[p], 160u);
-        pthread_mutex_lock(&a->mu);
+        cfw_lock();
         snprintf(a->msg, sizeof a->msg, "%s%s%s", series, series[0] ? " - " : "",
                  fast > 0 ? T(a, "Unidades detectadas", "Detected units")
                           : T(a, "Barrido completo", "Full scan"));
-        pthread_mutex_unlock(&a->mu);
+        cfw_unlock();
     }
     steps = na[0] + na[1];
     for (p = 0; p < 2 && !quit; p++) {
@@ -513,7 +508,7 @@ static void do_scan(BdApp *a)
             const BdEcuDef *def = NULL;
             int r, ok;
             step++;
-            pthread_mutex_lock(&a->mu); quit = a->quit; pthread_mutex_unlock(&a->mu);
+            quit = cfw_job_cancelled();
             snprintf(pb, sizeof pb, T(a, "Diagnosis %u/%u (%u unidades)", "Diagnosis %u/%u (%u units)"),
                      step, steps, a->n);
             set_progress(a, pb);
@@ -521,11 +516,8 @@ static void do_scan(BdApp *a)
                 unsigned timeout = addrs[p][i] == 0x12 ? 1500u : 500u;
                 r = bd_query(a, addrs[p][i], p ? BD_REQ_UDS_IDENT : BD_REQ_KWP_IDENT,
                              p ? 3u : 2u, resp, &rn, &nrc, timeout);
-                if (addrs[p][i] == 0x12 && a->cfg.log) {
-                    char line[96];
-                    snprintf(line, sizeof line, "engine12 ident proto=%c rc=%d bytes=%u nrc=%02X", kinds[p], r, rn, nrc);
-                    a->cfg.log(a->cfg.ctx, line);
-                }
+                if (addrs[p][i] == 0x12)
+                    cfw_log("engine12 ident proto=%c rc=%d bytes=%u nrc=%02X", kinds[p], r, rn, nrc);
             }
             if (r != 0) continue;
             ok = p == 0 ? bd_ident_kwp(resp, rn, &diag, var) == 0
@@ -536,22 +528,22 @@ static void do_scan(BdApp *a)
             for (k = 0; k < a->n; k++) if (a->ecu[k].addr == addrs[p][i]) dup = 1;
             if (dup || a->n >= BD_MAX_ECU) continue;
             def = bd_catalog_find(&a->cat, kinds[p], addrs[p][i], diag, p == 0 ? var : NULL, NULL);
-            pthread_mutex_lock(&a->mu);
+            cfw_lock();
             memset(&a->ecu[a->n], 0, sizeof a->ecu[0]);
             a->ecu[a->n].def = def; a->ecu[a->n].addr = addrs[p][i]; a->ecu[a->n].proto = kinds[p];
             k = a->n++;
-            pthread_mutex_unlock(&a->mu);
+            cfw_unlock();
             read_dtc(a, k);
         }
     }
-    pthread_mutex_lock(&a->mu);
+    cfw_lock();
     if (!a->n) {
         const char *s = a->cfg.transport.status ? a->cfg.transport.status(a->cfg.transport.ctx) : "";
         if (!strncmp(s, "registry ", 9)) s += 9;    /* offered instances, short enough for the row */
         snprintf(a->msg, sizeof a->msg, "%s%s%.*s%s", T(a, "Sin respuesta", "No unit answered"),
                  s[0] ? " (" : "", (int)strcspn(s, ";") > 36 ? 36 : (int)strcspn(s, ";"), s, s[0] ? ")" : "");
     }
-    pthread_mutex_unlock(&a->mu);
+    cfw_unlock();
     a->cfg.transport.close(a->cfg.transport.ctx);
     save_report(a, "last.txt");
 }
@@ -574,12 +566,12 @@ static void do_detail(BdApp *a, int idx)
     BdDetailOut out;
     int spanish, r, state = D_NA;
     char lines[BD_DETAIL_UW + 4][BD_ROW_MAX];
-    pthread_mutex_lock(&a->mu);
+    cfw_lock();
     proto = a->ecu[idx].proto; addr = a->ecu[idx].addr; fault = (unsigned)a->fault_sel;
     code = a->ecu[idx].dtc[fault].code; spanish = a->spanish;
     if (a->ecu[idx].def) cpy(sgbd, sizeof sgbd, a->ecu[idx].def->sgbd);
-    pthread_mutex_unlock(&a->mu);
-    if (proto == 'K' && sgbd[0] && bd_catalog_detail(&a->cat, sgbd, code, &d) == 0) {
+    cfw_unlock();
+    if (proto == 'K' && sgbd[0] && bd_catalog_detail(sgbd, code, &d) == 0) {
         q[1] = (unsigned char)(code >> 8); q[2] = (unsigned char)code;
         state = D_ERR;
         if (!open_transport(a, 0)) {
@@ -601,12 +593,12 @@ static void do_detail(BdApp *a, int idx)
             }
         }
     }
-    pthread_mutex_lock(&a->mu);
+    cfw_lock();
     if (a->page == P_FAULT && a->ecu_sel == idx && (unsigned)a->fault_sel == fault) {
         a->dstate = state; a->dn = n;
         for (i = 0; i < n; i++) memcpy(a->dl[i], lines[i], BD_ROW_MAX);
     }
-    pthread_mutex_unlock(&a->mu);
+    cfw_unlock();
 }
 
 static void do_clear(BdApp *a, int which)
@@ -616,21 +608,21 @@ static void do_clear(BdApp *a, int which)
     char b[96];
     save_report(a, "before-clear.txt");
     if ((rc = open_transport(a, 1)) != 0) {
-        pthread_mutex_lock(&a->mu);
+        cfw_lock();
         snprintf(a->msg, sizeof a->msg, T(a, "Sin acceso al servicio de diagn\xc3\xb3stico (E%d)",
                                              "Diagnosis service unavailable (E%d)"), -rc);
-        pthread_mutex_unlock(&a->mu);
+        cfw_unlock();
         return;
     }
-    pthread_mutex_lock(&a->mu);
+    cfw_lock();
     from = which < 0 ? 0u : (unsigned)which; to = which < 0 ? a->n : (unsigned)which + 1u;
-    pthread_mutex_unlock(&a->mu);
-    for (i = from; i < to; i++) {
+    cfw_unlock();
+    for (i = from; i < to && !cfw_job_cancelled(); i++) {
         unsigned char resp[512u];
         unsigned rn = 0, nrc = 0, addr;
         char proto;
         int r;
-        pthread_mutex_lock(&a->mu); addr = a->ecu[i].addr; proto = a->ecu[i].proto; pthread_mutex_unlock(&a->mu);
+        cfw_lock(); addr = a->ecu[i].addr; proto = a->ecu[i].proto; cfw_unlock();
         snprintf(b, sizeof b, T(a, "Borrando %u/%u", "Clearing %u/%u"), i - from + 1u, to - from);
         set_progress(a, b);
         r = proto == 'U' ? bd_query(a, addr, BD_REQ_UDS_CLEAR, 4, resp, &rn, &nrc, 5000u)
@@ -639,37 +631,33 @@ static void do_clear(BdApp *a, int which)
         read_dtc(a, i);                                  /* verify */
     }
     a->cfg.transport.close(a->cfg.transport.ctx);
-    pthread_mutex_lock(&a->mu);
+    cfw_lock();
     {
         unsigned left = 0;
         for (i = from; i < to; i++) left += a->ecu[i].total;
         snprintf(a->msg, sizeof a->msg, T(a, "Borrado: %u ok, %u rechazadas, quedan %u", "Cleared: %u ok, %u rejected, %u left"),
                  cleared, failed, left);
     }
-    pthread_mutex_unlock(&a->mu);
+    cfw_unlock();
     save_report(a, "last.txt");
 }
 
-static void *worker(void *arg)
+/* The job of cfw_job: the app thread keeps answering the menu meanwhile. */
+static void work(void *arg)
 {
     BdApp *a = (BdApp *)arg;
-    for (;;) {
-        int job, jarg;
-        pthread_mutex_lock(&a->mu);
-        while (!a->job && !a->quit) pthread_cond_wait(&a->cv, &a->mu);
-        if (a->quit) { pthread_mutex_unlock(&a->mu); break; }
-        job = a->job; jarg = a->job_arg;
-        pthread_mutex_unlock(&a->mu);
-        if (job == J_SCAN) do_scan(a);
-        else if (job == J_READ) do_read(a, jarg);
-        else if (job == J_CLEAR) do_clear(a, jarg);
-        else if (job == J_DETAIL) do_detail(a, jarg);
-        pthread_mutex_lock(&a->mu);
-        a->job = J_NONE; a->busy = 0; a->progress[0] = 0;
-        pthread_mutex_unlock(&a->mu);
-        if (a->cfg.refresh) a->cfg.refresh(a->cfg.ctx);
-    }
-    return NULL;
+    int job, jarg;
+    cfw_lock();
+    job = a->job; jarg = a->job_arg;
+    cfw_unlock();
+    if (job == J_SCAN) do_scan(a);
+    else if (job == J_READ) do_read(a, jarg);
+    else if (job == J_CLEAR) do_clear(a, jarg);
+    else if (job == J_DETAIL) do_detail(a, jarg);
+    cfw_lock();
+    a->job = J_NONE; a->busy = 0; a->progress[0] = 0;
+    cfw_unlock();
+    a->cfg.refresh();
 }
 
 /* ---- lifecycle ----------------------------------------------------------- */
@@ -680,45 +668,25 @@ BdApp *bd_create(const BdConfig *cfg)
     if (!a) return NULL;
     a->cfg = *cfg;
     a->confirm_ecu = -1;
-    pthread_mutex_init(&a->mu, NULL);
-    pthread_cond_init(&a->cv, NULL);
-    a->cat_ok = cfg->catalog_dir && bd_catalog_load(&a->cat, cfg->catalog_dir) == 0;
-    if (pthread_create(&a->th, NULL, worker, a)) { bd_destroy(a); return NULL; }
-    a->started = 1;
+    a->cat_ok = bd_catalog_load(&a->cat) == 0;
     return a;
-}
-
-void bd_destroy(BdApp *a)
-{
-    if (!a) return;
-    if (a->started) {
-        pthread_mutex_lock(&a->mu);
-        a->quit = 1;
-        pthread_cond_signal(&a->cv);
-        pthread_mutex_unlock(&a->mu);
-        pthread_join(a->th, NULL);
-    }
-    bd_catalog_free(&a->cat);
-    pthread_mutex_destroy(&a->mu);
-    pthread_cond_destroy(&a->cv);
-    free(a);
 }
 
 void bd_language(BdApp *a, int spanish)
 {
-    pthread_mutex_lock(&a->mu); a->spanish = spanish ? 1 : 0; pthread_mutex_unlock(&a->mu);
+    cfw_lock(); a->spanish = spanish ? 1 : 0; cfw_unlock();
 }
 
 int bd_idle(BdApp *a)
 {
     int idle;
-    pthread_mutex_lock(&a->mu); idle = !a->busy && !a->job; pthread_mutex_unlock(&a->mu);
+    cfw_lock(); idle = !a->busy && !a->job; cfw_unlock();
     return idle;
 }
 
 unsigned bd_ecu_count(BdApp *a)
 {
     unsigned n;
-    pthread_mutex_lock(&a->mu); n = a->n; pthread_mutex_unlock(&a->mu);
+    cfw_lock(); n = a->n; cfw_unlock();
     return n;
 }

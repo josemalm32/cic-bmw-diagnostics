@@ -11,7 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LISTED = (0x10, 0x36, 0x60, 0x63, 0xF0, 0xF2, 0xFA)
-SOURCES = ['tests/link_driver.c', 'src/app.c', 'src/catalog.c', 'src/proto.c', 'src/transport_shared.c',
+SDK = Path(os.environ.get('CFW_SDK', ROOT.parent / 'cic-plugin-framework/out/sdk')).resolve()
+SOURCES = ['tests/link_driver.c', 'tests/fake_cfw.c', 'src/main.c', 'src/app.c', 'src/catalog.c', 'src/proto.c', 'src/transport.c',
            'third_party/cfw-diag/client.c', 'third_party/cfw-diag/moip.c']
 
 
@@ -147,7 +148,7 @@ def main():
     lib = ROOT / 'third_party/cfw-diag'
     for sources, target, define in ((SOURCES, exe, ['-DBD_TEST_PORT']),
                                     ([str(lib / 'diagd.c'), str(lib / 'moip.c')], service, [])):
-        subprocess.check_call(['gcc', '-Isrc', '-Ithird_party/cfw-diag', '-std=gnu99', '-Wall', '-Wextra', '-pthread', *define,
+        subprocess.check_call(['gcc', '-Isrc', '-Ithird_party/cfw-diag', '-isystem', str(SDK / 'include'), '-DLV_CONF_INCLUDE_SIMPLE', '-std=gnu99', '-Wall', '-Wextra', '-pthread', *define,
                                *sources, *(['-lws2_32'] if os.name == 'nt' else []), '-o', str(target)], cwd=ROOT)
     failed = 0
     faults = ('none', 'withdraw', 'drop', 'most', 'long', 'registry', 'untested', 'gone')
