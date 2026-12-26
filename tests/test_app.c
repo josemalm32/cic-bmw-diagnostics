@@ -12,6 +12,7 @@ static int fails;
 static const char DDE_IDENT[] = "5a80000008510221000200105744200903200808023036534c03030100000000000781187530002226303038395a4b30303038395a4b304136534c42";
 static int dde_faults = 3, clears, opens, queries;
 static int allow, detail_reads;
+static int dde_misses = 1;            /* the first identification request gets no answer */
 
 static int hex(const char *h, unsigned char *o)
 {
@@ -57,7 +58,7 @@ static int t_query(void *c, unsigned t, const unsigned char *req, unsigned n,
         (n == 3 && req[0] == 0x22 && req[1] == 0xf1 && req[2] == 0x50))
         CHECK(ms == (t == 0x12 ? 1500u : 500u));
     if (n == 2 && req[0] == 0x1a && req[1] == 0x80) {
-        if (t == 0x12) { if (ms < 1000) return 2; *rn = (unsigned)hex(DDE_IDENT, resp); return 0; }
+        if (t == 0x12) { if (ms < 1000 || dde_misses-- > 0) return 2; *rn = (unsigned)hex(DDE_IDENT, resp); return 0; }
         if (t == 0x00) { *rn = (unsigned)ident(0x08c0, "\0\0", resp); return 0; }
         if (t == 0x40) { *rn = (unsigned)ident(0x06a0, "\0\0", resp); return 0; }
         return 2;
@@ -118,7 +119,7 @@ int main(void)
     CHECK(n == 1 && strstr(rows[0], "Diagnosis auto"));      /* before a scan: only the scan */
     bd_select(a, 0);
     wait_idle(a);
-    CHECK(bd_ecu_count(a) == 3 && discoveries == 1 && queries == 7);
+    CHECK(bd_ecu_count(a) == 3 && discoveries == 1 && queries == 8);
     n = bd_rows(a, rows, 32);
     CHECK(find(rows, n, "E90") >= 0);
     sparse = 1; queries = 0;

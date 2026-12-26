@@ -2,6 +2,11 @@
 
 Versions follow `version` in `packaging/plugin.ini`.
 
+## 0.5.1 - Second try for the engine
+
+- When the engine ECU does not answer the first identification request, it is asked once more. It was sometimes missing from
+  the list until the next scan.
+
 ## 0.5.0 - Isolated app
 
 - The app runs in a process of its own instead of inside the BMW interface. A failure of the app no longer restarts the CIC.
