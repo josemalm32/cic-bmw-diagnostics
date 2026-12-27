@@ -469,8 +469,8 @@ static void do_scan(BdApp *a)
     cfw_lock(); a->n = 0; a->offset = 0; cfw_unlock();
     if ((rc = open_transport(a, 0)) != 0) {
         cfw_lock();
-        snprintf(a->msg, sizeof a->msg, T(a, "Sin acceso al servicio de diagn\xc3\xb3stico (E%d)",
-                                             "Diagnosis service unavailable (E%d)"), -rc);
+        snprintf(a->msg, sizeof a->msg, T(a, "E%d: sin servicio de diagn\xc3\xb3stico",
+                                             "E%d: Diagnosis service unavailable"), -rc);
         cfw_unlock();
         return;
     }
@@ -612,8 +612,8 @@ static void do_clear(BdApp *a, int which)
     save_report(a, "before-clear.txt");
     if ((rc = open_transport(a, 1)) != 0) {
         cfw_lock();
-        snprintf(a->msg, sizeof a->msg, T(a, "Sin acceso al servicio de diagn\xc3\xb3stico (E%d)",
-                                             "Diagnosis service unavailable (E%d)"), -rc);
+        snprintf(a->msg, sizeof a->msg, T(a, "E%d: sin servicio de diagn\xc3\xb3stico",
+                                             "E%d: Diagnosis service unavailable"), -rc);
         cfw_unlock();
         return;
     }

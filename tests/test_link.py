@@ -158,7 +158,7 @@ def main():
         rows = [l[4:] for l in out.splitlines() if l.startswith('ROW (')]
         unread = [l for l in rows if l.startswith('(?)')]
         if fault == 'gone':                          # the CIC's service never answers: said, not waited for
-            ok = 'Diagnosis service unavailable (E1)' in out and not rows
+            ok = 'E1: Diagnosis service unavailable' in out and not rows
         else:
             ok = len(rows) == len(UNITS) and len(unread) == (1 if fault == 'most' else 0)
             many = [l for l in rows if l.startswith('(127+)')]

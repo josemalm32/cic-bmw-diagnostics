@@ -203,7 +203,7 @@ int main(void)
     bd_select(a, 0);
     wait_idle(a);
     n = bd_rows(a, rows, 32);
-    CHECK(find(rows, n, "Diagnosis service unavailable (E3)") >= 0);
+    CHECK(find(rows, n, "E3: Diagnosis service unavailable") >= 0);
     printf(fails ? "test_app FAILED\n" : "test_app OK\n");
     return fails ? 1 : 0;
 }

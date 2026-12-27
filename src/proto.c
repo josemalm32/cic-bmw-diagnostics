@@ -5,7 +5,7 @@
 
 const unsigned char BD_REQ_KWP_IDENT[2] = {0x1a, 0x80};
 const unsigned char BD_REQ_KWP_DTC[4] = {0x18, 0x02, 0xff, 0xff};
-const unsigned char BD_REQ_KWP_CLEAR[3] = {0x14, 0xff, 0x00};
+const unsigned char BD_REQ_KWP_CLEAR[3] = {0x14, 0xff, 0xff}; /* as FS_LOESCHEN of the KWP units */
 const unsigned char BD_REQ_UDS_IDENT[3] = {0x22, 0xf1, 0x50};
 const unsigned char BD_REQ_UDS_DTC[3] = {0x19, 0x02, 0x0c};   /* pending or confirmed */
 const unsigned char BD_REQ_UDS_CLEAR[4] = {0x14, 0xff, 0xff, 0xff};

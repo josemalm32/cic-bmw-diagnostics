@@ -2,6 +2,13 @@
 
 Versions follow `version` in `packaging/plugin.ini`.
 
+## 0.5.2 - Clearing faults, and the engine of the E60 family
+
+- Faults of KWP control units are cleared with `14 FF FF`, the request BMW uses for all of them. Some units refused the
+  earlier `14 FF 00` or did nothing.
+- When the diagnosis service is not available, the code comes first in the text: the end of the line did not fit on the page.
+- With CFW 0.12.3, the scan finds the engine and other units that only answer through another tester, as on the E60 family.
+
 ## 0.5.1 - Second try for the engine
 
 - When the engine ECU does not answer the first identification request, it is asked once more. It was sometimes missing from
